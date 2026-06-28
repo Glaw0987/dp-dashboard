@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { CheckSquare, Square, Plus, MapPin, X, Zap, Loader, Trash2, Pencil, Check } from "lucide-react";
+import { supabase } from "./src/supabaseClient.js";
 
 // ── Design tokens ────────────────────────────────────────────────
 const C = {
@@ -120,6 +121,7 @@ export default function Dashboard() {
   const [aiResult,     setAiResult]     = useState(null);
   const [aiLoading,    setAiLoading]    = useState(false);
   const [initialized,  setInitialized]  = useState(false);
+  const [loading,      setLoading]      = useState(true);
   const [projects,     setProjects]     = useState(PROJECTS);
   const [jobModal,     setJobModal]     = useState(null);   // null | { mode:'add'|'edit', id }
   const [jobForm,      setJobForm]      = useState(EMPTY_JOB);
@@ -131,37 +133,90 @@ export default function Dashboard() {
     return () => clearInterval(t);
   }, []);
 
-  // Load persisted data
+  // Load persisted data from Supabase (and seed demo data on first run)
   useEffect(() => {
-    try { const v = localStorage.getItem('dp-tasks'); if (v) setTasks(JSON.parse(v)); } catch {}
-    try { const v = localStorage.getItem('dp-notes'); if (v !== null) setNotes(v); } catch {}
-    try { const v = localStorage.getItem('dp-projects'); if (v) setProjects(JSON.parse(v)); } catch {}
-    setInitialized(true);
+    (async () => {
+      // ── Tasks ──
+      try {
+        let { data: taskRows, error } = await supabase
+          .from('tasks').select('*').order('sort_order', { ascending: false });
+        if (error) throw error;
+        if (!taskRows || taskRows.length === 0) {
+          // Seed demo tasks once: higher sort_order shows first, preserving
+          // the original INITIAL_TASKS order.
+          const seed = INITIAL_TASKS.map((t, i) => ({
+            id: String(t.id), text: t.text, priority: t.priority, done: t.done,
+            sort_order: INITIAL_TASKS.length - i,
+          }));
+          await supabase.from('tasks').upsert(seed);
+          taskRows = [...seed].sort((a, b) => b.sort_order - a.sort_order);
+        }
+        setTasks(taskRows.map(r => ({ id: r.id, text: r.text, priority: r.priority, done: r.done })));
+      } catch (e) { console.error('load tasks', e); }
+
+      // ── Projects ──
+      try {
+        let { data: projRows, error } = await supabase
+          .from('projects').select('*').order('name', { ascending: true });
+        if (error) throw error;
+        if (!projRows || projRows.length === 0) {
+          const seed = PROJECTS.map(p => ({
+            id: String(p.id), name: p.name, location: p.location, status: p.status,
+            pct: p.pct, due: p.due, items: p.items, phase: p.phase,
+          }));
+          await supabase.from('projects').upsert(seed);
+          projRows = [...seed].sort((a, b) => a.name.localeCompare(b.name));
+        }
+        setProjects(projRows.map(r => ({
+          id: r.id, name: r.name, location: r.location, status: r.status,
+          pct: r.pct, due: r.due, items: r.items, phase: r.phase,
+        })));
+      } catch (e) { console.error('load projects', e); }
+
+      // ── Notes (settings) ──
+      try {
+        const { data: noteRow, error } = await supabase
+          .from('settings').select('value').eq('key', 'notes').maybeSingle();
+        if (error) throw error;
+        if (noteRow && noteRow.value !== null) setNotes(noteRow.value);
+      } catch (e) { console.error('load notes', e); }
+
+      setInitialized(true);
+      setLoading(false);
+    })();
   }, []);
 
+  // Persist notes (debounced 1s so it doesn't fire on every keystroke)
   useEffect(() => {
     if (!initialized) return;
-    try { localStorage.setItem('dp-tasks', JSON.stringify(tasks)); } catch {}
-  }, [tasks, initialized]);
-
-  useEffect(() => {
-    if (!initialized) return;
-    try { localStorage.setItem('dp-projects', JSON.stringify(projects)); } catch {}
-  }, [projects, initialized]);
-
-  useEffect(() => {
-    if (!initialized) return;
-    try { localStorage.setItem('dp-notes', notes); } catch {}
+    const t = setTimeout(() => {
+      supabase.from('settings').upsert({ key: 'notes', value: notes })
+        .then(({ error }) => { if (error) console.error('save notes', error); });
+    }, 1000);
+    return () => clearTimeout(t);
   }, [notes, initialized]);
 
   // Actions
   const addTask = () => {
     if (!newTask.trim()) return;
-    setTasks(p => [{ id: Date.now(), text: newTask.trim(), priority: newPriority, done: false }, ...p]);
+    const task = { id: crypto.randomUUID(), text: newTask.trim(), priority: newPriority, done: false };
+    setTasks(p => [task, ...p]);
     setNewTask('');
+    supabase.from('tasks').insert({ ...task, sort_order: Date.now() })
+      .then(({ error }) => { if (error) console.error('add task', error); });
   };
-  const toggleTask = id => setTasks(p => p.map(t => t.id === id ? { ...t, done: !t.done } : t));
-  const deleteTask = id => setTasks(p => p.filter(t => t.id !== id));
+  const toggleTask = id => {
+    const current = tasks.find(t => t.id === id);
+    const done = current ? !current.done : true;
+    setTasks(p => p.map(t => t.id === id ? { ...t, done } : t));
+    supabase.from('tasks').update({ done }).eq('id', id)
+      .then(({ error }) => { if (error) console.error('toggle task', error); });
+  };
+  const deleteTask = id => {
+    setTasks(p => p.filter(t => t.id !== id));
+    supabase.from('tasks').delete().eq('id', id)
+      .then(({ error }) => { if (error) console.error('delete task', error); });
+  };
 
   // Job (project) actions
   const openAddJob = () => { setJobForm(EMPTY_JOB); setJobModal({ mode: 'add' }); };
@@ -187,9 +242,15 @@ export default function Dashboard() {
       pct: Math.max(0, Math.min(100, Math.round(Number(jobForm.pct) || 0))),
     };
     if (jobModal.mode === 'add') {
-      setProjects(p => [...p, { id: Date.now(), ...clean }]);
+      const job = { id: crypto.randomUUID(), ...clean };
+      setProjects(p => [...p, job]);
+      supabase.from('projects').insert(job)
+        .then(({ error }) => { if (error) console.error('add job', error); });
     } else {
-      setProjects(p => p.map(j => j.id === jobModal.id ? { ...j, ...clean } : j));
+      const id = jobModal.id;
+      setProjects(p => p.map(j => j.id === id ? { ...j, ...clean } : j));
+      supabase.from('projects').update(clean).eq('id', id)
+        .then(({ error }) => { if (error) console.error('update job', error); });
     }
     setJobModal(null);
   };
@@ -197,6 +258,8 @@ export default function Dashboard() {
   const deleteJob = id => {
     setProjects(p => p.filter(j => j.id !== id));
     setPendingDeleteJob(null);
+    supabase.from('projects').delete().eq('id', id)
+      .then(({ error }) => { if (error) console.error('delete job', error); });
   };
 
   const openEmail = (email) => {
@@ -316,6 +379,11 @@ Body: ${selected.body}`
               ? `${highTasks} high-priority task${highTasks > 1 ? 's' : ''} need your attention today.`
               : 'You\'re on top of your tasks today.'}
           </p>
+          {loading && (
+            <div style={{ display:'flex', alignItems:'center', gap:6, marginTop:8, fontSize:11, color:C.textDim }}>
+              <span className="spin"><Loader size={11} /></span> Syncing…
+            </div>
+          )}
         </div>
 
         {/* ── METRICS ── */}
