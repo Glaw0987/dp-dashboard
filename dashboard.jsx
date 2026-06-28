@@ -126,21 +126,19 @@ export default function Dashboard() {
 
   // Load persisted data
   useEffect(() => {
-    (async () => {
-      try { const r = await window.storage.get('dp-tasks'); if (r) setTasks(JSON.parse(r.value)); } catch {}
-      try { const r = await window.storage.get('dp-notes'); if (r) setNotes(r.value); } catch {}
-      setInitialized(true);
-    })();
+    try { const v = localStorage.getItem('dp-tasks'); if (v) setTasks(JSON.parse(v)); } catch {}
+    try { const v = localStorage.getItem('dp-notes'); if (v !== null) setNotes(v); } catch {}
+    setInitialized(true);
   }, []);
 
   useEffect(() => {
     if (!initialized) return;
-    window.storage.set('dp-tasks', JSON.stringify(tasks)).catch(() => {});
+    try { localStorage.setItem('dp-tasks', JSON.stringify(tasks)); } catch {}
   }, [tasks, initialized]);
 
   useEffect(() => {
     if (!initialized) return;
-    window.storage.set('dp-notes', notes).catch(() => {});
+    try { localStorage.setItem('dp-notes', notes); } catch {}
   }, [notes, initialized]);
 
   // Actions
