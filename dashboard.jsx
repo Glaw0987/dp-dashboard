@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { CheckSquare, Square, Plus, MapPin, X, Zap, Loader, Trash2 } from "lucide-react";
+import { CheckSquare, Square, Plus, MapPin, X, Zap, Loader, Trash2, Pencil, Check } from "lucide-react";
 
 // ── Design tokens ────────────────────────────────────────────────
 const C = {
@@ -47,6 +47,9 @@ const PROJECTS = [
   { id: 3, name: 'WakeMed Clinic B',    location: 'Cary, NC',       status: 'punch-list',  pct: 91,  due: 'Jun 30', items: 22,  phase: 'Punch List'   },
   { id: 4, name: 'NC State Admin',      location: 'Raleigh, NC',    status: 'complete',    pct: 100, due: 'Jun 14', items: 67,  phase: 'Complete'     },
 ];
+
+// Blank job form template (string fields for controlled inputs)
+const EMPTY_JOB = { name: '', location: '', status: 'planning', phase: '', items: '', due: '', pct: '' };
 
 const INITIAL_TASKS = [
   { id: 1, text: 'Confirm delivery rescheduling — Meridian 4th floor', priority: 'high',   done: false },
@@ -117,6 +120,10 @@ export default function Dashboard() {
   const [aiResult,     setAiResult]     = useState(null);
   const [aiLoading,    setAiLoading]    = useState(false);
   const [initialized,  setInitialized]  = useState(false);
+  const [projects,     setProjects]     = useState(PROJECTS);
+  const [jobModal,     setJobModal]     = useState(null);   // null | { mode:'add'|'edit', id }
+  const [jobForm,      setJobForm]      = useState(EMPTY_JOB);
+  const [pendingDeleteJob, setPendingDeleteJob] = useState(null); // job id awaiting delete confirm
 
   // Clock
   useEffect(() => {
@@ -128,6 +135,7 @@ export default function Dashboard() {
   useEffect(() => {
     try { const v = localStorage.getItem('dp-tasks'); if (v) setTasks(JSON.parse(v)); } catch {}
     try { const v = localStorage.getItem('dp-notes'); if (v !== null) setNotes(v); } catch {}
+    try { const v = localStorage.getItem('dp-projects'); if (v) setProjects(JSON.parse(v)); } catch {}
     setInitialized(true);
   }, []);
 
@@ -135,6 +143,11 @@ export default function Dashboard() {
     if (!initialized) return;
     try { localStorage.setItem('dp-tasks', JSON.stringify(tasks)); } catch {}
   }, [tasks, initialized]);
+
+  useEffect(() => {
+    if (!initialized) return;
+    try { localStorage.setItem('dp-projects', JSON.stringify(projects)); } catch {}
+  }, [projects, initialized]);
 
   useEffect(() => {
     if (!initialized) return;
@@ -149,6 +162,42 @@ export default function Dashboard() {
   };
   const toggleTask = id => setTasks(p => p.map(t => t.id === id ? { ...t, done: !t.done } : t));
   const deleteTask = id => setTasks(p => p.filter(t => t.id !== id));
+
+  // Job (project) actions
+  const openAddJob = () => { setJobForm(EMPTY_JOB); setJobModal({ mode: 'add' }); };
+  const openEditJob = (job) => {
+    setJobForm({
+      name: job.name, location: job.location, status: job.status,
+      phase: job.phase, items: String(job.items), due: job.due, pct: String(job.pct),
+    });
+    setJobModal({ mode: 'edit', id: job.id });
+  };
+  const closeJobModal = () => setJobModal(null);
+  const setJobField = (key, value) => setJobForm(f => ({ ...f, [key]: value }));
+
+  const saveJob = () => {
+    if (!jobModal || !jobForm.name.trim()) return;
+    const clean = {
+      name: jobForm.name.trim(),
+      location: jobForm.location.trim(),
+      status: jobForm.status,
+      phase: jobForm.phase.trim(),
+      items: Math.max(0, Math.round(Number(jobForm.items) || 0)),
+      due: jobForm.due.trim(),
+      pct: Math.max(0, Math.min(100, Math.round(Number(jobForm.pct) || 0))),
+    };
+    if (jobModal.mode === 'add') {
+      setProjects(p => [...p, { id: Date.now(), ...clean }]);
+    } else {
+      setProjects(p => p.map(j => j.id === jobModal.id ? { ...j, ...clean } : j));
+    }
+    setJobModal(null);
+  };
+
+  const deleteJob = id => {
+    setProjects(p => p.filter(j => j.id !== id));
+    setPendingDeleteJob(null);
+  };
 
   const openEmail = (email) => {
     setSelected(email);
@@ -195,10 +244,14 @@ Body: ${selected.body}`
   const fmtDate = d => d.toLocaleDateString([], { weekday:'long', month:'long', day:'numeric' });
   const greeting = () => { const h = now.getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
 
+  // Shared styles for the job modal form
+  const fieldLabel = { display:'block', fontSize:10, fontWeight:700, letterSpacing:'0.08em', textTransform:'uppercase', color:C.textSecondary, marginBottom:5, fontFamily:"'Space Grotesk',sans-serif" };
+  const fieldInput = { width:'100%', background:C.bg, border:`1px solid ${C.border}`, borderRadius:6, padding:'9px 10px', fontSize:13, color:C.textPrimary, transition:'border-color 0.15s' };
+
   const unread     = emails.filter(e => !e.read).length;
   const openTasks  = tasks.filter(t => !t.done).length;
   const highTasks  = tasks.filter(t => !t.done && t.priority === 'high').length;
-  const activeJobs = PROJECTS.filter(p => p.status !== 'complete').length;
+  const activeJobs = projects.filter(p => p.status !== 'complete').length;
 
   return (
     <div style={{ background:C.bg, minHeight:'100vh', color:C.textPrimary, fontFamily:"'Inter',system-ui,sans-serif" }}>
@@ -213,8 +266,27 @@ Body: ${selected.body}`
         @keyframes spin { to { transform:rotate(360deg); } }
         .spin { animation:spin 1s linear infinite; display:inline-block; }
         .row-hover:hover { background:${C.surfaceHover} !important; }
-        input:focus, textarea:focus { outline:none; border-color:${C.accent} !important; }
+        input:focus, textarea:focus, select:focus { outline:none; border-color:${C.accent} !important; }
         .pill-btn:hover { opacity:0.85; }
+
+        /* Responsive grids — base (desktop) layouts */
+        .metrics-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }
+        .two-col      { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+        .jobs-grid    { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }
+
+        @media (max-width:768px) {
+          .metrics-grid { grid-template-columns:repeat(2,1fr); }   /* 2x2 metrics */
+          .two-col      { grid-template-columns:1fr; }             /* stack email/tasks */
+          .jobs-grid    { grid-template-columns:repeat(2,1fr); }   /* 2-col jobs */
+          /* Finger-friendly tap targets (≥44px) */
+          .tap-target   { min-height:44px; min-width:44px; }
+          .task-input   { min-height:44px; }
+        }
+        @media (max-width:480px) {
+          .metrics-grid { grid-template-columns:1fr; }             /* single-col metrics */
+          .jobs-grid    { grid-template-columns:1fr; }             /* single-col jobs */
+          .hide-mobile  { display:none; }                          /* hide header date */
+        }
       `}</style>
 
       {/* ── HEADER ── */}
@@ -228,7 +300,7 @@ Body: ${selected.body}`
         </div>
         <div style={{ textAlign:'right' }}>
           <div style={{ fontFamily:"'JetBrains Mono',monospace", fontSize:17, fontWeight:500, color:C.accent, lineHeight:1.1 }}>{fmtTime(now)}</div>
-          <div style={{ fontSize:11, color:C.textSecondary, marginTop:1 }}>{fmtDate(now)}</div>
+          <div className="hide-mobile" style={{ fontSize:11, color:C.textSecondary, marginTop:1 }}>{fmtDate(now)}</div>
         </div>
       </header>
 
@@ -247,7 +319,7 @@ Body: ${selected.body}`
         </div>
 
         {/* ── METRICS ── */}
-        <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:12, marginBottom:20 }}>
+        <div className="metrics-grid" style={{ marginBottom:20 }}>
           {[
             { label:'Active Jobs',     value: activeJobs, color: C.blue    },
             { label:'Open Tasks',      value: openTasks,  color: C.accent  },
@@ -262,7 +334,7 @@ Body: ${selected.body}`
         </div>
 
         {/* ── 2-COL: EMAIL + TASKS ── */}
-        <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:16, marginBottom:16 }}>
+        <div className="two-col" style={{ marginBottom:16 }}>
 
           {/* EMAIL */}
           <div>
@@ -359,19 +431,20 @@ Body: ${selected.body}`
             <div style={{ background:C.surface, border:`1px solid ${C.border}`, borderRadius:10, padding:12, marginBottom:12 }}>
               <div style={{ display:'flex', gap:8, marginBottom:8 }}>
                 <input
+                  className="task-input"
                   value={newTask}
                   onChange={e => setNewTask(e.target.value)}
                   onKeyDown={e => e.key === 'Enter' && addTask()}
                   placeholder="New task…"
                   style={{ flex:1, background:C.bg, border:`1px solid ${C.border}`, borderRadius:6, padding:'8px 10px', fontSize:13, color:C.textPrimary, transition:'border-color 0.15s' }}
                 />
-                <button onClick={addTask} style={{ background:C.accent, border:'none', borderRadius:6, width:34, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer' }}>
+                <button onClick={addTask} className="tap-target" style={{ background:C.accent, border:'none', borderRadius:6, width:34, display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer' }}>
                   <Plus size={15} color="#09182A" strokeWidth={2.5} />
                 </button>
               </div>
               <div style={{ display:'flex', gap:6 }}>
                 {Object.entries(PRIORITY).map(([key, val]) => (
-                  <button key={key} onClick={() => setNewPriority(key)} style={{ padding:'3px 9px', borderRadius:4, fontSize:9, fontWeight:700, background: newPriority === key ? `${val.color}28` : 'transparent', border:`1px solid ${newPriority === key ? val.color : C.borderFaint}`, color: newPriority === key ? val.color : C.textDim, cursor:'pointer', fontFamily:"'Space Grotesk',sans-serif", textTransform:'uppercase', letterSpacing:'0.07em' }}>
+                  <button key={key} onClick={() => setNewPriority(key)} className="tap-target" style={{ flex:1, padding:'3px 9px', borderRadius:4, fontSize:9, fontWeight:700, background: newPriority === key ? `${val.color}28` : 'transparent', border:`1px solid ${newPriority === key ? val.color : C.borderFaint}`, color: newPriority === key ? val.color : C.textDim, cursor:'pointer', fontFamily:"'Space Grotesk',sans-serif", textTransform:'uppercase', letterSpacing:'0.07em' }}>
                     {key}
                   </button>
                 ))}
@@ -398,10 +471,25 @@ Body: ${selected.body}`
 
         {/* ── PROJECTS ── */}
         <div style={{ marginBottom:16 }}>
-          <SectionLabel text="Active Jobs" badge={`${PROJECTS.length} total`} />
-          <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:12 }}>
-            {PROJECTS.map(p => {
-              const sc = STATUS[p.status];
+          <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:10, gap:10 }}>
+            <span style={{ fontFamily:"'Space Grotesk',sans-serif", fontSize:11, fontWeight:700, letterSpacing:'0.1em', color:C.textSecondary, textTransform:'uppercase' }}>
+              Active Jobs
+            </span>
+            <div style={{ display:'flex', alignItems:'center', gap:10 }}>
+              <span style={{ fontSize:11, color:C.textDim }}>{projects.length} total</span>
+              <button onClick={openAddJob} className="pill-btn tap-target" style={{ display:'flex', alignItems:'center', gap:6, background:`${C.accent}18`, border:`1px solid ${C.accent}45`, color:C.accent, borderRadius:6, padding:'6px 12px', fontSize:12, fontWeight:600, cursor:'pointer', fontFamily:"'Space Grotesk',sans-serif" }}>
+                <Plus size={13} /> Add Job
+              </button>
+            </div>
+          </div>
+          {projects.length === 0 ? (
+            <div style={{ background:C.surface, border:`1px solid ${C.border}`, borderRadius:10, padding:24, textAlign:'center', fontSize:13, color:C.textDim }}>
+              No jobs yet — add one above.
+            </div>
+          ) : (
+          <div className="jobs-grid">
+            {projects.map(p => {
+              const sc = STATUS[p.status] || STATUS['planning'];
               return (
                 <div key={p.id} style={{ background:C.surface, border:`1px solid ${C.border}`, borderLeft:`3px solid ${sc.color}`, borderRadius:10, padding:14 }}>
                   <div style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start', marginBottom:8, gap:8 }}>
@@ -424,10 +512,34 @@ Body: ${selected.body}`
                     <span>{p.items} items</span>
                     <span>Due {p.due}</span>
                   </div>
+                  {/* Card actions: edit / delete (with inline confirm) */}
+                  <div style={{ marginTop:10, paddingTop:10, borderTop:`1px solid ${C.borderFaint}`, display:'flex', justifyContent:'flex-end', alignItems:'center', gap:8 }}>
+                    {pendingDeleteJob === p.id ? (
+                      <>
+                        <span style={{ flex:1, fontSize:11, color:C.textSecondary }}>Delete this job?</span>
+                        <button onClick={() => deleteJob(p.id)} className="pill-btn" title="Confirm delete" style={{ display:'flex', alignItems:'center', gap:4, background:`${C.danger}22`, border:`1px solid ${C.danger}`, color:C.danger, borderRadius:6, padding:'5px 10px', fontSize:11, fontWeight:600, cursor:'pointer', fontFamily:"'Space Grotesk',sans-serif" }}>
+                          <Check size={12} /> Delete
+                        </button>
+                        <button onClick={() => setPendingDeleteJob(null)} className="pill-btn" title="Cancel" style={{ display:'flex', alignItems:'center', background:'transparent', border:`1px solid ${C.border}`, color:C.textSecondary, borderRadius:6, padding:'5px 8px', cursor:'pointer' }}>
+                          <X size={12} />
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button onClick={() => openEditJob(p)} className="pill-btn" title="Edit job" style={{ display:'flex', alignItems:'center', gap:4, background:'transparent', border:`1px solid ${C.border}`, color:C.textSecondary, borderRadius:6, padding:'5px 10px', fontSize:11, fontWeight:600, cursor:'pointer', fontFamily:"'Space Grotesk',sans-serif" }}>
+                          <Pencil size={12} /> Edit
+                        </button>
+                        <button onClick={() => setPendingDeleteJob(p.id)} className="pill-btn" title="Delete job" style={{ display:'flex', alignItems:'center', background:'transparent', border:`1px solid ${C.border}`, color:C.textSecondary, borderRadius:6, padding:'5px 8px', cursor:'pointer' }}>
+                          <Trash2 size={12} />
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
               );
             })}
           </div>
+          )}
         </div>
 
         {/* ── QUICK NOTES ── */}
@@ -442,6 +554,68 @@ Body: ${selected.body}`
         </div>
 
       </div>
+
+      {/* ── ADD / EDIT JOB MODAL ── */}
+      {jobModal && (
+        <div onClick={closeJobModal} style={{ position:'fixed', inset:0, background:'rgba(4,10,20,0.7)', display:'flex', alignItems:'flex-start', justifyContent:'center', padding:'40px 16px', zIndex:100, overflowY:'auto' }}>
+          <div onClick={e => e.stopPropagation()} style={{ background:C.surface, border:`1px solid ${C.border}`, borderRadius:12, padding:20, width:'100%', maxWidth:440 }}>
+            <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:16 }}>
+              <span style={{ fontFamily:"'Space Grotesk',sans-serif", fontWeight:700, fontSize:15 }}>
+                {jobModal.mode === 'add' ? 'Add Job' : 'Edit Job'}
+              </span>
+              <button onClick={closeJobModal} style={{ background:'none', border:'none', cursor:'pointer', color:C.textDim, display:'flex' }}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ display:'flex', flexDirection:'column', gap:12 }}>
+              <div>
+                <label style={fieldLabel}>Name</label>
+                <input className="task-input" value={jobForm.name} onChange={e => setJobField('name', e.target.value)} placeholder="Project name" style={fieldInput} />
+              </div>
+              <div>
+                <label style={fieldLabel}>Location</label>
+                <input className="task-input" value={jobForm.location} onChange={e => setJobField('location', e.target.value)} placeholder="City, State" style={fieldInput} />
+              </div>
+              <div>
+                <label style={fieldLabel}>Status</label>
+                <select className="task-input" value={jobForm.status} onChange={e => setJobField('status', e.target.value)} style={{ ...fieldInput, cursor:'pointer' }}>
+                  {Object.entries(STATUS).map(([key, val]) => (
+                    <option key={key} value={key}>{val.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label style={fieldLabel}>Phase</label>
+                <input className="task-input" value={jobForm.phase} onChange={e => setJobField('phase', e.target.value)} placeholder="e.g. Installation" style={fieldInput} />
+              </div>
+              <div style={{ display:'flex', gap:12 }}>
+                <div style={{ flex:1 }}>
+                  <label style={fieldLabel}>Items</label>
+                  <input className="task-input" type="number" min="0" value={jobForm.items} onChange={e => setJobField('items', e.target.value)} placeholder="0" style={fieldInput} />
+                </div>
+                <div style={{ flex:1 }}>
+                  <label style={fieldLabel}>Completion %</label>
+                  <input className="task-input" type="number" min="0" max="100" value={jobForm.pct} onChange={e => setJobField('pct', e.target.value)} placeholder="0" style={fieldInput} />
+                </div>
+              </div>
+              <div>
+                <label style={fieldLabel}>Due date</label>
+                <input className="task-input" value={jobForm.due} onChange={e => setJobField('due', e.target.value)} placeholder="e.g. Jul 12" style={fieldInput} />
+              </div>
+            </div>
+
+            <div style={{ display:'flex', justifyContent:'flex-end', gap:8, marginTop:20 }}>
+              <button onClick={closeJobModal} className="pill-btn tap-target" style={{ background:'transparent', border:`1px solid ${C.border}`, color:C.textSecondary, borderRadius:6, padding:'8px 16px', fontSize:13, fontWeight:600, cursor:'pointer', fontFamily:"'Space Grotesk',sans-serif" }}>
+                Cancel
+              </button>
+              <button onClick={saveJob} disabled={!jobForm.name.trim()} className="pill-btn tap-target" style={{ background:C.accent, border:'none', color:'#09182A', borderRadius:6, padding:'8px 16px', fontSize:13, fontWeight:700, cursor: jobForm.name.trim() ? 'pointer' : 'not-allowed', opacity: jobForm.name.trim() ? 1 : 0.5, fontFamily:"'Space Grotesk',sans-serif" }}>
+                {jobModal.mode === 'add' ? 'Add Job' : 'Save Changes'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
